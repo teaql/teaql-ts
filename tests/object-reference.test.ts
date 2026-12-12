@@ -23,6 +23,25 @@ const schema: EntitySchema = {table:'order_item_data', columns:{}, relations:{
 const models = new ObjectReferenceModels();
 const shape = models.register('OrderItem','order_item',Item,schema,'camelCase',{id:['legacyId']});
 
+test('each registry binds an exact KSML name to only one native type', () => {
+  class ArchivedItem extends Item {
+    static fromRecord(row: Bag) { return Object.assign(new ArchivedItem(), row); }
+  }
+  const registry = new ObjectReferenceModels();
+  const current = registry.register('OrderItem', 'order_item', Item, schema);
+  expect(() => registry.register('ArchivedItem', 'order_item', ArchivedItem, schema)).toThrow('REFERENCE_CONFIGURATION');
+  expect(() => registry.register('OrderItem', 'Order_Item', ArchivedItem, schema)).toThrow('REFERENCE_CONFIGURATION');
+  expect(() => registry.register('ArchivedItem', 'Order_Item', ArchivedItem, schema, 'camelCase', {details: ['_secureDocRef']}))
+    .toThrow('REFERENCE_FIELD_COLLISION');
+  const archived = registry.register('ArchivedItem', 'Order_Item', ArchivedItem, schema);
+
+  const json = writeProtectedJson(context, current, Item.fromRecord({id: '41', version: 2}));
+  expect(readProtectedJson(context, current, json)).toBeInstanceOf(Item);
+  expect(() => readProtectedJson(context, archived, json)).toThrow('REFERENCE_INVALID');
+  const archivedJson = writeProtectedJson(context, archived, ArchivedItem.fromRecord({id: '41', version: 2}));
+  expect(readProtectedJson(context, archived, archivedJson)).toBeInstanceOf(ArchivedItem);
+});
+
 test('authenticates exact types and signed 64-bit identities using the shared vector', () => {
   expect(codec.restore(context, vector,'order_item')).toEqual({id:-(1n<<63n),version:(1n<<63n)-1n});
   const row = {id:0n,version:-2n};

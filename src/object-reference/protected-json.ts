@@ -94,10 +94,11 @@ export function readProtectedJson<T>(context: UserContext, shape: ProtectedJsonS
 /** Compose once from generated types and their existing schema. Relations resolve lazily for cyclic models. */
 export class ObjectReferenceModels {
   private readonly types = new Map<string, ProtectedJsonShape<GeneratedEntity>>();
+  private readonly ksmlTypes = new Set<string>();
 
   register<T extends GeneratedEntity>(nativeType: string, ksmlType: string, model: GeneratedType<T>, schema: EntitySchema,
     profile: JsonFieldNamingProfile = 'camelCase', aliases: Readonly<Record<string, readonly string[]>> = {}): ProtectedJsonShape<T> {
-    if (!ksmlType || this.types.has(nativeType)) fail('REFERENCE_CONFIGURATION', '');
+    if (!ksmlType || this.types.has(nativeType) || this.ksmlTypes.has(ksmlType)) fail('REFERENCE_CONFIGURATION', '');
     const fields = Object.values(model.__teaqlFields);
     const metadata = createWireEntityMetadata(ksmlType, fields.map(f => f.model), profile, aliases);
     const native = new Map(fields.map(f => [f.model, f.member]));
@@ -195,6 +196,7 @@ export class ObjectReferenceModels {
       },
     };
     this.types.set(nativeType, shape);
+    this.ksmlTypes.add(ksmlType);
     return shape;
   }
 
