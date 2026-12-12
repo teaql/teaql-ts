@@ -361,3 +361,33 @@ teaql-ts/
     │
     └── ecommerce-system/     # Example 2: [Planned] E-commerce System Example
 ```
+
+## Object-level references
+
+Server applications can opt into the `tsr1` JSON boundary with the
+`@teaql/teaql/object-reference` entry point. Construct its default codec once
+with a deployment-wide `TEAQL_SECURE_DOC_REF_KEY` (canonical standard Base64
+encoding of 32 random bytes), then share it across request contexts. A custom
+`ObjectReferenceCodec` can be supplied directly to `UserContext`.
+
+```ts
+import {ObjectReferenceRuntimeBuilder, ObjectReferenceModels,
+  readProtectedJson, writeProtectedJson} from '@teaql/teaql/object-reference';
+
+const runtime = new ObjectReferenceRuntimeBuilder().enableObjectReferences().build();
+const models = new ObjectReferenceModels();
+const items = models.register('OrderItem', 'order_item', OrderItem, ENTITY_SCHEMAS.OrderItem);
+const context = runtime.newContext();
+const text = writeProtectedJson(context, items, loadedItem);
+const editedItem = readProtectedJson(context, items, text);
+```
+
+Register the generated class, original KSML element name and generated schema
+for each protected relation target at startup. `protectedList(items)` handles
+lists. `protectedDto({items: protectedList(items)})` declares typed members of
+an ordinary response. Business JSON fields stay opaque. Readers take the original
+JSON text so duplicate identity members are detectable. By default each object
+requires a reference. For operations permitting creation, pass a server-owned
+policy returning `'existing'`, `'create'` or `'either'` for each object type and
+JSON pointer. Creation, authorization, version checks and saves use the normal
+TeaQL operation after input mapping.

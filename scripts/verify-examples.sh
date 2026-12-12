@@ -16,7 +16,7 @@ trap finish_verification EXIT
 example_evidence="${TEAQL_EXAMPLES_EVIDENCE_DIR:-$(mktemp -d -t teaql-ts-example-evidence.XXXXXXXX)}"
 mkdir -p "$example_evidence"
 echo "Retained TypeScript example evidence: $example_evidence"
-expected=(browser-sqlite conformance context-derived ensure-schema-bootstrap expression-profiles facet-trace fix-e-alignment natural-messages object-storage order-management scalar-type-probe school-management supplier-onboarding-i18n task-board trace-chain)
+expected=(browser-sqlite conformance context-derived ensure-schema-bootstrap expression-profiles facet-trace fix-e-alignment natural-messages object-storage order-management order-quantity scalar-type-probe school-management supplier-onboarding-i18n task-board trace-chain)
 mapfile -t actual < <(find "$repo/examples" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
 if [[ "${actual[*]}" != "${expected[*]}" ]]; then
   echo "example inventory changed; update scripts/verify-examples.sh: ${actual[*]}" >&2
@@ -56,6 +56,7 @@ fi
   npm run build --workspace school-management-service-console
   npm start --workspace school-management-service-console
 )
+(cd "$repo" && npm run --silent demo:order-quantity)
 TEAQL_ORDER_EVIDENCE_DIR="$example_evidence/order-management" bash "$repo/examples/order-management/verify.sh"
 (cd "$repo/examples/task-board" && npm ci && npm run build && \
   TEAQL_TASK_BOARD_EVIDENCE_DIR="$example_evidence/task-board" npm run verify)

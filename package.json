@@ -79,6 +79,11 @@
       "import": "./dist/esm/telemetry/opentelemetry.js",
       "require": "./dist/telemetry/opentelemetry.js",
       "default": "./dist/telemetry/opentelemetry.js"
+    },
+    "./object-reference": {
+      "types": "./dist/object-reference/index.d.ts",
+      "import": "./dist/esm/object-reference.js",
+      "require": "./dist/object-reference/index.js"
     }
   },
   "typesVersions": {
@@ -109,12 +114,16 @@
       ],
       "telemetry/standard-node": [
         "dist/telemetry/standard-node.d.ts"
+      ],
+      "object-reference": [
+        "dist/object-reference/index.d.ts"
       ]
     }
   },
   "scripts": {
     "generate:query-parser": "node scripts/generate-query-parser.mjs",
     "build": "npm run generate:query-parser && tsc && node scripts/build-esm.mjs",
+    "demo:order-quantity": "node examples/order-quantity/run.mjs",
     "test": "jest",
     "prepack": "npm run build"
   },
@@ -168,6 +177,7 @@
     "typescript": "5.4.5"
   },
   "dependencies": {
+    "jsonc-parser": "^3.3.1",
     "node-fetch": "^2.7.0"
   },
   "peerDependencies": {

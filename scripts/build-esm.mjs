@@ -8,6 +8,7 @@ await rm(browserOutput, {recursive: true, force: true});
 await build({
   entryPoints: {
     index: 'src/index.ts',
+    'object-reference': 'src/object-reference/index.ts',
     'object-storage/s3': 'src/object-storage/s3.ts',
     'sql/core': 'src/sql/core.ts',
     'sql/postgres': 'src/sql/postgres.ts',

@@ -1,3 +1,4 @@
+import {ObjectReferenceCodec, ObjectReferenceError, ObjectReferenceIdentity} from './object-reference';
 import { SelectQuery } from './ast';
 import {RuntimeLogger, defaultRuntimeLogger} from './runtime-logging';
 import { BusinessClock, SystemBusinessClock } from './business-clock';
@@ -67,7 +68,34 @@ export class ContextRootError extends Error {
 
 export class UserContext {
   readonly runtimeLogger: RuntimeLogger;
-  constructor(logger: RuntimeLogger = defaultRuntimeLogger()) { this.runtimeLogger = logger; }
+  constructor(logger: RuntimeLogger = defaultRuntimeLogger(), readonly objectReferenceCodec?: ObjectReferenceCodec) {
+    this.runtimeLogger = logger;
+  }
+
+  protectObjectReference(objectType: string, identity: ObjectReferenceIdentity): string {
+    if (!this.objectReferenceCodec) throw new ObjectReferenceError('REFERENCE_UNAVAILABLE');
+    try {
+      const token = this.objectReferenceCodec.protect(this, objectType, identity);
+      if (typeof token !== 'string' || !token.length) throw new ObjectReferenceError('REFERENCE_PROTECT_FAILED');
+      return token;
+    } catch (error) {
+      if (error instanceof ObjectReferenceError) throw error;
+      throw new ObjectReferenceError('REFERENCE_PROTECT_FAILED');
+    }
+  }
+
+  restoreObjectReference(token: string, expectedObjectType: string): ObjectReferenceIdentity {
+    if (!this.objectReferenceCodec) throw new ObjectReferenceError('REFERENCE_UNAVAILABLE');
+    if (typeof token !== 'string' || !token.length) throw new ObjectReferenceError('REFERENCE_INVALID');
+    try {
+      const identity = this.objectReferenceCodec.restore(this, token, expectedObjectType);
+      if (!identity) throw new ObjectReferenceError('REFERENCE_RESTORE_FAILED');
+      return identity;
+    } catch (error) {
+      if (error instanceof ObjectReferenceError) throw error;
+      throw new ObjectReferenceError('REFERENCE_RESTORE_FAILED');
+    }
+  }
 
   /** Run business queries and saves with one transaction-bound UserContext. */
   async transaction<T>(work: (context: UserContext) => T | Promise<T>): Promise<T> {
