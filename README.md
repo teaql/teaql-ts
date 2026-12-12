@@ -384,6 +384,7 @@ Request JSON is not allowed to replace those trusted capabilities.
 - [Runtime guide: modules, SPI and advanced verification](RUNTIME_GUIDE.md)
 - [Runtime profiles](RUNTIME_GUIDE.md#runtime-profiles)
 - [Browser SQLite example](examples/browser-sqlite/README.md)
+- [Change an order-line quantity with a secure document reference](examples/order-quantity/README.md)
 - [Facet example](examples/facet-trace/README.md)
 - [Trace Chain example](examples/trace-chain/README.md)
 - [Binary object storage and temporary S3 URLs](examples/object-storage/README.md)

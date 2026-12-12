@@ -123,6 +123,7 @@
   "scripts": {
     "generate:query-parser": "node scripts/generate-query-parser.mjs",
     "build": "npm run generate:query-parser && tsc && node scripts/build-esm.mjs",
+    "demo:order-quantity": "node examples/order-quantity/run.mjs",
     "test": "jest",
     "prepack": "npm run build"
   },
