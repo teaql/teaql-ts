@@ -263,16 +263,12 @@ export class MutationPolicyRuntimeState {
     validatePlan(input);
     const plan = freezePlan(input);
     const policy = this.profile.registry?.resolve(plan.requestKey);
-    let source: MutationPolicySource;
+    let source: MutationPolicySource = 'generated_default';
     let identity: MutationPolicyIdentity | undefined;
-    let approvalStatus: MutationPolicyApprovalStatus;
-    let warningCodes: readonly string[];
+    let approvalStatus: MutationPolicyApprovalStatus = 'not_applicable';
+    let warningCodes: readonly string[] = [MISSING_MUTATION_POLICY];
 
-    if (!policy) {
-      source = 'generated_default';
-      approvalStatus = 'not_applicable';
-      warningCodes = [MISSING_MUTATION_POLICY];
-    } else {
+    if (policy) {
       identity = freezeIdentity(policy.identity);
       const decision = policy.review(context, plan);
       if (!decision || (decision.verdict !== 'allow' && decision.verdict !== 'deny')) {
@@ -328,8 +324,11 @@ export class MutationPolicyRuntimeState {
         'provider mutation is not present in the reviewed graph plan',
       );
     }
-    if (count === 1) this.remaining.delete(signature);
-    else this.remaining.set(signature, count - 1);
+    if (count === 1) {
+      this.remaining.delete(signature);
+      return;
+    }
+    this.remaining.set(signature, count - 1);
   }
 
   private emitWarning(context: unknown, snapshot: MutationGovernanceSnapshot,

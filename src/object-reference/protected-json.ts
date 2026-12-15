@@ -125,13 +125,16 @@ export class ObjectReferenceModels {
         if (LoadedScalarSnapshot.forEntity(value)?.origin !== 'creationBaseline') {
           const identity = (key: string) => value.isLoaded(native.get(key)!) ? visible[native.get(key)!] : undefined;
           const id = identity('id'), version = identity('version');
-          if (id != null && version != null) {
-            output[REF] = at(path, 'REFERENCE_PROTECT_FAILED', () => state.context.protectObjectReference(
-              ksmlType, {id: BigInt(entityVersion(id)), version: BigInt(entityVersion(version))}));
-          } else {
+          const encodeReference = () => {
+            if (id != null && version != null) {
+              output[REF] = at(path, 'REFERENCE_PROTECT_FAILED', () => state.context.protectObjectReference(
+                ksmlType, {id: BigInt(entityVersion(id)), version: BigInt(entityVersion(version))}));
+              return;
+            }
             state.context.runtimeLogger.write('WARN', 'object_reference.incomplete_identity', 'Object identity is incomplete',
               {object_type: ksmlType, instance_path: path, missing_fields: ['id', 'version'].filter(k => identity(k) == null)});
-          }
+          };
+          encodeReference();
         }
         if (state.active.has(value)) return output;
         state.active.add(value);
@@ -173,6 +176,7 @@ export class ObjectReferenceModels {
         const mode = typeof state.policy === 'function' ? state.policy(ksmlType, path) : state.policy;
         if (!['existing','create','either'].includes(mode)) fail('REFERENCE_INPUT_MODE', path);
         const record: Bag = Object.create(null);
+        if (!ref && mode === 'existing') fail('REFERENCE_REQUIRED', path);
         if (ref) {
           if (ref.type !== 'string' || !ref.value.length) fail('REFERENCE_INVALID', path);
           const identity = at(path, 'REFERENCE_RESTORE_FAILED', () => state.context.restoreObjectReference(ref!.value, ksmlType));
@@ -181,7 +185,7 @@ export class ObjectReferenceModels {
             record[native.get('id')!] = String(entityVersion(identity.id));
             record[native.get('version')!] = entityVersion(identity.version);
           });
-        } else if (mode === 'existing') fail('REFERENCE_REQUIRED', path);
+        }
         const values: Record<string, Node> = Object.create(null);
         for (const [name, value] of entries) if (name !== REF) values[name] = value;
         const normalized = normalizeWireInput(values, metadata, path);

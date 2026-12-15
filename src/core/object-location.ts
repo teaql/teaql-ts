@@ -58,8 +58,11 @@ export class ObjectLocation {
   private render(propertyName: (name: string) => string): string {
     let result = '';
     for (const segment of this.segments) {
-      if (segment.kind === 'index') result += `[${segment.index}]`;
-      else result += `${result ? '.' : ''}${propertyName(segment.name)}`;
+      if (segment.kind === 'index') {
+        result += `[${segment.index}]`;
+        continue;
+      }
+      result += `${result ? '.' : ''}${propertyName(segment.name)}`;
     }
     return result;
   }

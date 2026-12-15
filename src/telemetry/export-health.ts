@@ -99,7 +99,11 @@ export class ExportHealth {
     return new Promise((resolve, reject) => {
       const finish = (failed: boolean) => {
         clearTimeout(timer); this.changed.delete(check);
-        if (failed) reject(new Error('TeaQL telemetry drain timed out')); else resolve();
+        if (failed) {
+          reject(new Error('TeaQL telemetry drain timed out'));
+          return;
+        }
+        resolve();
       };
       const check = () => {if (ready()) finish(false);};
       const timer = setTimeout(() => finish(true), timeoutMillis);

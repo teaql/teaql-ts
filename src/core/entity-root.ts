@@ -58,10 +58,17 @@ export class EntityRoot {
     return () => {
       const entry = this.changes.get(id) ?? {key: Object.freeze({...key}), values: Object.create(null)};
       for (const [field, value] of captured) {
-        if (value.present) entry.values[field] = snapshotQuery(value.value);
-        else delete entry.values[field];
+        if (value.present) {
+          entry.values[field] = snapshotQuery(value.value);
+          continue;
+        }
+        delete entry.values[field];
       }
-      if (Object.keys(entry.values).length) this.changes.set(id,entry); else this.changes.delete(id);
+      if (Object.keys(entry.values).length) {
+        this.changes.set(id,entry);
+        return;
+      }
+      this.changes.delete(id);
     };
   }
 
@@ -161,11 +168,23 @@ export class EntityRoot {
       const laterTrace = this.traces.get(id);
       const deletedLater = this.isDeleted(key);
       this.clearEntity(key);
-      if (before) this.originalVersions.set(id, before);
-      else this.originalVersions.delete(id);
+      const restoreVersion = () => {
+        if (before) {
+          this.originalVersions.set(id, before);
+          return;
+        }
+        this.originalVersions.delete(id);
+      };
+      restoreVersion();
       if (fresh) this.markAsNew(key);
-      if (deleted || deletedLater) this.markAsDeleted(key);
-      else for (const [field, value] of Object.entries({ ...changes, ...later })) this.set(key, field, value);
+      const replayChanges = () => {
+        if (deleted || deletedLater) {
+          this.markAsDeleted(key);
+          return;
+        }
+        for (const [field, value] of Object.entries({ ...changes, ...later })) this.set(key, field, value);
+      };
+      replayChanges();
       const pendingTrace = laterTrace ?? trace;
       if (pendingTrace) this.traces.set(id, pendingTrace);
     };

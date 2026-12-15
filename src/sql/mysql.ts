@@ -154,8 +154,14 @@ export class MySQLDriver implements TeaQLSqlDriver {
       return result;
     } finally {
       try {
-        if (discard) connection.destroy();
-        else connection.release();
+        const releaseConnection = () => {
+          if (discard) {
+            connection.destroy();
+            return;
+          }
+          connection.release();
+        };
+        releaseConnection();
       } catch (error) { if (committed) throw new SqlCommittedCleanupError(error); }
     }
   }

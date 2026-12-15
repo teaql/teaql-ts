@@ -70,8 +70,13 @@ export class PreparedGraphState {
       if (source) {
         if (source.key.entity !== target) throw new PreparedMutationError(field);
         result[field] = {[refField]: source.token};
-      } else if ((value as any).id !== undefined && (value as any).id !== null) result[field] = (value as any).id;
-      else throw new PreparedMutationError(field);
+        continue;
+      }
+      if ((value as any).id !== undefined && (value as any).id !== null) {
+        result[field] = (value as any).id;
+        continue;
+      }
+      throw new PreparedMutationError(field);
     }
     return result;
   }

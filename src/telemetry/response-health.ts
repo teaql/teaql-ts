@@ -13,9 +13,18 @@ export class ResponseHealth {
   observe(signal: TelemetrySignal, kind: ResponseKind, rejected: number): void {
     const current = this.signals[signal];
     current.rejected += rejected;
-    if (kind === 'partial_success') current.partialSuccess++;
-    else if (kind === 'warning') current.warnings++;
-    else current.invalidResponses++;
+    const countResponse = () => {
+      if (kind === 'partial_success') {
+        current.partialSuccess++;
+        return;
+      }
+      if (kind === 'warning') {
+        current.warnings++;
+        return;
+      }
+      current.invalidResponses++;
+    };
+    countResponse();
     try { this.record(signal, kind, rejected); } catch { /* diagnosis cannot govern business results */ }
     const key = signal + '/' + kind;
     if (this.announced.has(key)) return;

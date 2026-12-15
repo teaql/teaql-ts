@@ -122,19 +122,21 @@ export function renderNaturalCheckerResult(config:CheckerMessageConfiguration,re
   let plan:MessagePlan|undefined=automatic(result)?previous?.plan:undefined;
   if(plan)plan=projectPlan(plan,literal=>checkerTemplateLiteral(result,literal));
   try{
-    let output:MessageOutput;
-    if(plan)output=renderPlan(plan,presentation,result,locale);
-    else {
-      plan=preparePlan(config,result,rule);
-      const item=plan.locales![locale][presentation.shape];
-      if(config.renderer===standardCheckerMessageRenderer||item.legacy)output=renderPlan(plan,presentation,result,locale);
-      else {
-        const request:CheckerMessageRequest=Object.freeze({presentation,catalog:item.catalog,selection:item.selection!,arguments:safeArguments(result,item.selection!.locale)});
-        const custom=config.renderer(request);
-        output=Object.freeze({...custom,message:checkerTemplateLiteral(result,custom.message)});
-        plan=Object.freeze({literal:output.message});
+    const renderMessage = (): MessageOutput => {
+      if (plan) return renderPlan(plan, presentation, result, locale);
+      plan = preparePlan(config, result, rule);
+      const item = plan.locales![locale][presentation.shape];
+      if (config.renderer === standardCheckerMessageRenderer || item.legacy) {
+        return renderPlan(plan, presentation, result, locale);
       }
-    }
+      const request: CheckerMessageRequest = Object.freeze({presentation, catalog: item.catalog,
+        selection: item.selection!, arguments: safeArguments(result, item.selection!.locale)});
+      const custom = config.renderer(request);
+      const output = Object.freeze({...custom, message: checkerTemplateLiteral(result, custom.message)});
+      plan = Object.freeze({literal: output.message});
+      return output;
+    };
+    const output = renderMessage();
     if(!output||typeof output.message!=='string'||!output.message.trim())throw new Error('Empty rendered message');
     for(const warning of output.warnings)warn(warning);
     result.message=output.message;

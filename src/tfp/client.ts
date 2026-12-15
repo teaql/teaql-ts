@@ -46,10 +46,10 @@ function rejectUnsafeWireScalars(value: unknown, path = '$', active = new WeakSe
   try {
     if (Array.isArray(value)) {
       value.forEach((item, index) => rejectUnsafeWireScalars(item, `${path}[${index}]`, active));
-    } else {
-      for (const [key, child] of Object.entries(value)) {
-        rejectUnsafeWireScalars(child, `${path}.${key}`, active);
-      }
+      return;
+    }
+    for (const [key, child] of Object.entries(value)) {
+      rejectUnsafeWireScalars(child, `${path}.${key}`, active);
     }
   } finally {
     active.delete(value);

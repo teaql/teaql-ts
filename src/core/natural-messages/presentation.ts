@@ -74,13 +74,13 @@ export class CheckerPresentation {
   static capture(model:CheckerPresentationModel,origin:string|undefined,location:ObjectLocation):CheckerPresentation {
     let entity=model.entity(origin),unusual=!entity;const steps:Array<{identity?:string;field?:Field;indices:number[]}>=[];
     for(const segment of location.segments){
-      if(segment.kind==='property'){
+      if (segment.kind==='property') {
         const field=entity?.field(segment.name);entity=model.entity(field?.targetType);steps.push({identity:segment.name,field,indices:[]});
-      }else{
-        if(!Number.isSafeInteger(segment.index)||segment.index<0)return invalid();
-        if(!steps.length){steps.push({indices:[]});unusual=true;}
-        const step=steps[steps.length-1];step.indices.push(segment.index);if(step.indices.length>1)unusual=true;
+        continue;
       }
+      if(!Number.isSafeInteger(segment.index)||segment.index<0)return invalid();
+      if(!steps.length){steps.push({indices:[]});unusual=true;}
+      const step=steps[steps.length-1];step.indices.push(segment.index);if(step.indices.length>1)unusual=true;
     }
     if(!steps.length||steps[steps.length-1].indices.length)unusual=true;
     const shape=unusual||steps.length>2?'deep':steps.length===1?'one':'two';
@@ -103,8 +103,11 @@ export class CheckerPresentation {
     const ownerCount=this.#steps.length-(leaf?.identity&&!leaf.indices.length?1:0),owners:string[]=[];
     for(const step of this.#steps.slice(0,ownerCount)){
       const relation=step.identity?label(step):root;
-      if(!step.indices.length)owners.push(catalog.reference(locale,relation));
-      else for(let j=0;j<step.indices.length;j++)owners.push(catalog.item(locale,j===0?relation:current(),step.indices[j],sanitize(step.field?.classifiers[locale]??(locale==='zh-CN'||locale==='zh-TW'?'项':''))));
+      if (!step.indices.length) {
+        owners.push(catalog.reference(locale,relation));
+        continue;
+      }
+      for(let j=0;j<step.indices.length;j++)owners.push(catalog.item(locale,j===0?relation:current(),step.indices[j],sanitize(step.field?.classifiers[locale]??(locale==='zh-CN'||locale==='zh-TW'?'项':''))));
     }
     args.object=owners[0]??root;args.objectPath=owners.length?owners.join(catalog.separator(locale)):root;
     return Object.freeze({message:selection.render(args),warnings:Object.freeze([...warnings])});

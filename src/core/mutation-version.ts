@@ -21,11 +21,13 @@ export class MutationVersionError extends CheckException {
 
 /** Normalize only exact inputs. Canonical decimal text is also the wide JSON representation. */
 export function entityVersion(value: unknown): EntityVersion {
-  let exact: bigint;
-  if (typeof value === 'bigint') exact = value;
-  else if (typeof value === 'number' && Number.isSafeInteger(value)) exact = BigInt(value);
-  else if (typeof value === 'string' && /^(?:0|-?[1-9][0-9]*)$/.test(value)) exact = BigInt(value);
-  else throw new MutationVersionError('invalid_type');
+  const toExactVersion = (): bigint => {
+    if (typeof value === 'bigint') return value;
+    if (typeof value === 'number' && Number.isSafeInteger(value)) return BigInt(value);
+    if (typeof value === 'string' && /^(?:0|-?[1-9][0-9]*)$/.test(value)) return BigInt(value);
+    throw new MutationVersionError('invalid_type');
+  };
+  const exact = toExactVersion();
   if (exact < MIN || exact > MAX) throw new MutationVersionError('invalid_type');
   return exact >= -SAFE && exact <= SAFE ? Number(exact) : long(exact);
 }

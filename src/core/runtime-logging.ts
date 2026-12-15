@@ -77,7 +77,9 @@ function humanRecord(record: RuntimeLogRecord): string {
     const value = record[key];
     if (key === 'sql' && typeof value === 'string') {
       output += '  sql:\n' + value.split('\n').map(line => '    ' + humanText(line, true) + '\n').join('');
-    } else output += '  ' + humanText(key, true) + '=' + humanText(json(value), false) + '\n';
+      continue;
+    }
+    output += '  ' + humanText(key, true) + '=' + humanText(json(value), false) + '\n';
   }
   return output;
 }
@@ -85,8 +87,11 @@ function diagnosticFailure(name: string, code: string, server: boolean): void {
   const record: RuntimeLogRecord = {timestamp: new Date().toISOString(), level: 'ERROR', log_name: name, runtime: 'typescript',
     event: 'logging.failure', message: 'Runtime logging failed', error_code: code};
   try {
-    if (server) builtins().fs.writeSync(2, json(record) + '\n');
-    else console.error(`[TeaQL][${name}][ERROR] logging.failure`, record);
+    if (server) {
+      builtins().fs.writeSync(2, json(record) + '\n');
+      return;
+    }
+    console.error(`[TeaQL][${name}][ERROR] logging.failure`, record);
   } catch { /* Logging errors never replace the business outcome. */ }
 }
 
@@ -121,15 +126,19 @@ export class RuntimeLogger {
       if (this.server) {
         this.native = builtins();
         const {fs, path, url} = this.native;
-        let endpoint = env.TEAQL_LOG_ENDPOINT || `./logs/${name}.log`;
-        if (['stdout', 'stderr', '-'].includes(endpoint)) this.stream = endpoint;
-        else {
+        const endpoint = env.TEAQL_LOG_ENDPOINT || `./logs/${name}.log`;
+        const resolvePath = (endpoint: string): string => {
           if (endpoint.startsWith('file:')) {
             const parsed = new URL(endpoint);
             if (parsed.hostname && parsed.hostname !== 'localhost' || parsed.search || parsed.hash) throw new RuntimeLoggingError();
-            endpoint = url.fileURLToPath(parsed);
-          } else if (endpoint.includes('://')) throw new RuntimeLoggingError();
-          let destination = path.resolve(options.workingDirectory ?? process.cwd(), endpoint);
+            return url.fileURLToPath(parsed);
+          }
+          if (endpoint.includes('://')) throw new RuntimeLoggingError();
+          return endpoint;
+        };
+        if (['stdout', 'stderr', '-'].includes(endpoint)) this.stream = endpoint;
+        if (!this.stream) {
+          let destination = path.resolve(options.workingDirectory ?? process.cwd(), resolvePath(endpoint));
           fs.mkdirSync(path.dirname(destination), {recursive: true});
           destination = path.join(fs.realpathSync(path.dirname(destination)), path.basename(destination));
           try { destination = fs.realpathSync(destination); }
@@ -188,6 +197,10 @@ export class RuntimeLogger {
     try {
       this.checkPresentation(); // No archive or active-file mutation on a mismatch.
       const archives = this.archives();
+          const rotate = (source: string, number: number) => {
+            if (number === this.maxFiles) { fs.unlinkSync(source); return; }
+            fs.renameSync(source, this.path + '.' + (number + 1));
+          };
       for (const archive of archives) if (archive.number > this.maxFiles) fs.unlinkSync(archive.path);
       let active: NodeFS.BigIntStats | undefined;
       try { active = fs.statSync(this.path!, {bigint: true}); }
@@ -196,9 +209,8 @@ export class RuntimeLogger {
         if (!active.isFile()) throw new Error();
         if (active.size > 0n && (active.size + BigInt(bytes.byteLength) > this.maxSize || active.mtime.toISOString().slice(0, 10) !== new Date().toISOString().slice(0, 10))) {
           for (const archive of archives.filter(item => item.number <= this.maxFiles))
-            if (archive.number === this.maxFiles) fs.unlinkSync(archive.path);
-            else fs.renameSync(archive.path, this.path + '.' + (archive.number + 1));
-          if (this.maxFiles === 0) fs.unlinkSync(this.path!); else fs.renameSync(this.path!, this.path + '.1');
+            rotate(archive.path, archive.number);
+          rotate(this.path!, 0);
         }
       }
       // Reopen inside ownership so every process follows another's rotation.

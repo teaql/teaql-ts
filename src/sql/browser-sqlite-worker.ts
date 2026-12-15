@@ -61,20 +61,22 @@ export function startBrowserSQLiteWorker(options: BrowserSQLiteWorkerOptions = {
     const storage = options.storage ?? 'memory';
     const databaseName = options.databaseName ?? 'teaql-browser.sqlite3';
     const module = await sqlite();
-    if (storage === 'opfs') {
-      if (!module.oo1.OpfsDb) {
-        const error = new Error(
-          'OPFS SQLite is unavailable. Serve COOP/COEP headers and use a compatible browser.',
-        );
-        error.name = 'BrowserSQLiteStorageUnavailableError';
-        throw error;
+    const createDatabase = () => {
+      if (storage === 'opfs') {
+        if (!module.oo1.OpfsDb) {
+          const error = new Error(
+            'OPFS SQLite is unavailable. Serve COOP/COEP headers and use a compatible browser.',
+          );
+          error.name = 'BrowserSQLiteStorageUnavailableError';
+          throw error;
+        }
+        return new module.oo1.OpfsDb(`/${databaseName}`, 'c');
       }
-      database = new module.oo1.OpfsDb(`/${databaseName}`, 'c');
-    } else {
       // SQLite's 't' flag logs expanded SQL directly to the worker console,
       // bypassing TeaQL's masking and diagnostics policy. Use TeaQL's logger.
-      database = new module.oo1.DB(':memory:', 'c');
-    }
+      return new module.oo1.DB(':memory:', 'c');
+    };
+    database = createDatabase();
     openOptions = { storage, databaseName };
     try {clearAggregateState = installWasmDecimalFunctions(database, module.capi);}
     catch (error) {closeDatabase(); throw error;}
@@ -129,12 +131,22 @@ export function startBrowserSQLiteWorker(options: BrowserSQLiteWorkerOptions = {
     tail = tail.then(async () => {
       try {
         let result: unknown;
-        if (request.operation === 'open') result = await open(request.payload as BrowserSQLiteOpenOptions);
-        else if (request.operation === 'query') {
-          result = query(String(request.payload?.sql ?? ''), (request.payload?.values ?? []) as unknown[]);
-        } else if (request.operation === 'reset') result = await reset();
-        else if (request.operation === 'close') closeDatabase();
-        else throw new Error(`Unsupported Browser SQLite operation: ${String(request.operation)}`);
+        switch (request.operation) {
+          case 'open':
+            result = await open(request.payload as BrowserSQLiteOpenOptions);
+            break;
+          case 'query':
+            result = query(String(request.payload?.sql ?? ''), (request.payload?.values ?? []) as unknown[]);
+            break;
+          case 'reset':
+            result = await reset();
+            break;
+          case 'close':
+            closeDatabase();
+            break;
+          default:
+            throw new Error(`Unsupported Browser SQLite operation: ${String(request.operation)}`);
+        }
         scope.postMessage({
           type: 'teaql-browser-sqlite-response', requestId: request.requestId, result,
         });

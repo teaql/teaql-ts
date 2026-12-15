@@ -53,8 +53,20 @@ export abstract class ContextSchemaProvider {
         try { work(); } catch (error) { if (!failed) { failed = true; failure = error; } }
       };
       if (captured) {
-        cleanup(() => { if (actor === undefined) context.removeResource('bootstrapActor'); else context.insertResource('bootstrapActor', actor); });
-        cleanup(() => { if (category === undefined) context.removeResource('bootstrapCategory'); else context.insertResource('bootstrapCategory', category); });
+        cleanup(() => {
+          if (actor === undefined) {
+            context.removeResource('bootstrapActor');
+            return;
+          }
+          context.insertResource('bootstrapActor', actor);
+        });
+        cleanup(() => {
+          if (category === undefined) {
+            context.removeResource('bootstrapCategory');
+            return;
+          }
+          context.insertResource('bootstrapCategory', category);
+        });
       }
       if (typeof restore === 'function') cleanup(restore);
       this.#pending--;

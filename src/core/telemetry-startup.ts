@@ -6,7 +6,13 @@ export const TELEMETRY_ENVIRONMENT = Object.freeze({
 });
 
 export function telemetryNotice(message: string, warning = false): void {
-  try { if (warning) console.warn(message); else console.info(message); }
+  try {
+    if (warning) {
+      console.warn(message);
+      return;
+    }
+    console.info(message);
+  }
   catch { /* diagnostic output must not change application startup or business work */ }
 }
 

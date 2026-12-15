@@ -546,14 +546,19 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
         return value;
       });
     } catch (error) {
-      if (error instanceof SqlCommittedCleanupError) completionFailure = error;
-      else {
-        if (error instanceof SqlTransactionOutcomeUnknown) {
-          for (const graph of scope?.graphs ?? []) graph.fenceTransactionOutcome();
-        } else scope?.restore();
+      if (!(error instanceof SqlCommittedCleanupError)) {
+        const settleFailure = () => {
+          if (error instanceof SqlTransactionOutcomeUnknown) {
+            for (const graph of scope?.graphs ?? []) graph.fenceTransactionOutcome();
+            return;
+          }
+          scope?.restore();
+        };
+        settleFailure();
         scope?.settle();
         throw error;
       }
+      completionFailure = error;
     }
 
     for (const action of scope?.commitActions ?? []) {
@@ -704,7 +709,7 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
       if (column.decode === 'date') {
         if (value instanceof Date) result[output] = column.logicalType === 'date'
           ? value.toISOString().slice(0, 10) : value.toISOString();
-        else if (column.logicalType === 'datetime' && typeof value === 'number') {
+        if (column.logicalType === 'datetime' && typeof value === 'number') {
           result[output] = new Date(value).toISOString();
         }
       }
@@ -716,7 +721,9 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
         if (aggregate.exactDecimal) {
           if (typeof value !== 'string') throw new TypeError(`Inexact Decimal aggregate ${aggregate.name}`);
           result[aggregate.name] = decimal(value);
-        } else result[aggregate.name] = Number(value);
+          continue;
+        }
+        result[aggregate.name] = Number(value);
       }
     }
     return result;
@@ -903,17 +910,22 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
     context.insertResource('bootstrapActor', 'teaql-generated-bootstrap');
     context.insertResource('bootstrapCategory', 'runtime-bootstrap');
     try {
-        if (this.bootstrap.ensure) {
-          const {runGeneratedBootstrap} = await import('../core/entity-creation');
-          await runGeneratedBootstrap(context, this.bootstrap, () => this.bootstrap.ensure!(context));
-        } else {
+        const ensureBootstrap = async () => {
+          if (this.bootstrap.ensure) {
+            const {runGeneratedBootstrap} = await import('../core/entity-creation');
+            await runGeneratedBootstrap(context, this.bootstrap, () => this.bootstrap.ensure!(context));
+            return;
+          }
           await this.ensureBootstrapData();
-        }
+        };
+        await ensureBootstrap();
     } finally {
-      if (previousActor === undefined) context.removeResource('bootstrapActor');
-      else context.insertResource('bootstrapActor', previousActor);
-      if (previousCategory === undefined) context.removeResource('bootstrapCategory');
-      else context.insertResource('bootstrapCategory', previousCategory);
+      const restoreBootstrap = (key: string, value: string | undefined) => {
+        if (value === undefined) { context.removeResource(key); return; }
+        context.insertResource(key, value);
+      };
+      restoreBootstrap('bootstrapActor', previousActor);
+      restoreBootstrap('bootstrapCategory', previousCategory);
       release();
     }
   }
@@ -1059,11 +1071,15 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
           executionContext.ensureMutationPolicyGraphComplete();
           // No provider transaction or committed mutation audit exists, but a
           // successful business normalization still updates its typed view.
-          if (transaction) {
-            for (const action of this.graphPersistenceActions) action();
-            transaction.commitActions.push(...this.graphCommitActions);
-          }
-          else for (const action of this.graphCommitActions) await action();
+          const commitGraph = async () => {
+            if (transaction) {
+              for (const action of this.graphPersistenceActions) action();
+              transaction.commitActions.push(...this.graphCommitActions);
+              return;
+            }
+            for (const action of this.graphCommitActions) await action();
+          };
+          await commitGraph();
           committed = true;
           return value;
         }
@@ -1101,7 +1117,8 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
         for (const action of [...this.graphCommitActions, ...this.graphAuditActions]) {
           try { await action(); } catch { /* preserve the confirmed-commit error */ }
         }
-      } else if (!transaction && !committed && !(error instanceof SqlTransactionOutcomeUnknown)) {
+      }
+      if (!(error instanceof SqlCommittedCleanupError) && !transaction && !committed && !(error instanceof SqlTransactionOutcomeUnknown)) {
         // Keep the original execution failure even if a restore callback fails.
         for (const action of [...this.graphRollbackActions].reverse()) {
           try { action(); } catch { /* independent rollback restorations continue */ }
@@ -1135,8 +1152,11 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
   /** @internal The generated view may advance before commit with an explicit undo. */
   afterGraphPersistence(work: () => void, stage: () => void): void {
     if (!this.graphMutationSession) throw new Error('No graph save is active');
-    if (this.contextTransaction) this.graphPersistenceActions.push(stage);
-    else this.graphCommitActions.push(work);
+    if (this.contextTransaction) {
+      this.graphPersistenceActions.push(stage);
+      return;
+    }
+    this.graphCommitActions.push(work);
   }
 
   afterGraphRollback(work: () => void): void {
@@ -1165,8 +1185,7 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
     if(normalized?.restore) {
       // Preparation precedes the physical SQL transaction. Ownership has
       // already been checked above; public transaction callbacks stay guarded.
-      if (this.contextTransaction) this.graphPersistenceActions.push(normalized.restore);
-      else this.graphCommitActions.push(normalized.restore);
+      (this.contextTransaction ? this.graphPersistenceActions : this.graphCommitActions).push(normalized.restore);
       this.graphRollbackActions.push(normalized.restore);
     }
     if(normalized?.empty) return mutation;
@@ -1475,11 +1494,18 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
           },
         }, async () => this.auditSink!(event));
       };
-      if (request.graphSession) this.graphAuditActions.push(publish);
-      else if (this.contextTransaction) this.contextTransaction.commitActions.push(publish);
-      else {
+      const publishAudit = async () => {
+        if (request.graphSession) {
+          this.graphAuditActions.push(publish);
+          return;
+        }
+        if (this.contextTransaction) {
+          this.contextTransaction.commitActions.push(publish);
+          return;
+        }
         try { await publish(); } catch (error) { throw new GraphCommittedError(error); }
-      }
+      };
+      await publishAudit();
       scope.success();
       const metadata = Object.freeze({ ...statements[0], statements: Object.freeze([...statements]) });
       retainSQLLogProvenance(metadata, inheritSQLLogBindings(diagnosticBindings, request.graphSession?.logBindings), [result.id]);
@@ -1563,7 +1589,7 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
       if (column.decode === 'date') {
         if (value instanceof Date) result[field] = column.logicalType === 'date'
           ? value.toISOString().slice(0, 10) : value.toISOString();
-        else if (column.logicalType === 'datetime' && typeof value === 'number') {
+        if (column.logicalType === 'datetime' && typeof value === 'number') {
           result[field] = new Date(value).toISOString();
         }
       }
@@ -1886,8 +1912,8 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
         && this.driver.databaseKind === 'sqlite') {
         const exactOrder = column.logicalType === 'long'
           ? this.driver.longOrderExpression : this.driver.decimalOrderExpression;
-        if (exactOrder) sql = exactOrder.call(this.driver, sql);
-        else throw new Error(`EXACT_${column.logicalType.toUpperCase()}_UNSUPPORTED: ordering`);
+        if (!exactOrder) throw new Error(`EXACT_${column.logicalType.toUpperCase()}_UNSUPPORTED: ordering`);
+        sql = exactOrder.call(this.driver, sql);
       }
       return `${sql} ${direction}`;
     });
@@ -1933,7 +1959,8 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
       }
       sql = `SELECT * FROM (${sql}) AS ${this.driver.identifier('__teaql_partitioned')} ` +
         `WHERE ${predicates.join(' AND ')} ORDER BY ${rank}`;
-    } else if (orders.length) {
+    }
+    if (!partitionBy && orders.length) {
       sql += ` ORDER BY ${orderClauses.join(', ')}`;
     }
     if (!partitionBy && limit > 0) {
@@ -2105,6 +2132,10 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
     let cacheHit = false;
     try { retained = runtime.get(queryKey); }
     catch { runtime.observe('ID_SET_FALLBACK_STORE_UNAVAILABLE'); return { query }; }
+    if (retained) {
+      cacheHit = true;
+      runtime.observe('ID_SET_HIT', retained.ids.length);
+    }
     if (!retained) {
       let buildResult: any;
       try {
@@ -2150,9 +2181,6 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
       }
       cacheHit = !buildResult.built;
       runtime.observe(cacheHit ? 'ID_SET_HIT' : 'ID_SET_BUILD', retained.ids.length);
-    } else {
-      cacheHit = true;
-      runtime.observe('ID_SET_HIT', retained.ids.length);
     }
     const offset = Number(query.offsetValue || query._offset || 0);
     const pageIds = Array.from(retained.ids.slice(offset, offset + limit));
@@ -2352,15 +2380,18 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
       } finally {
       // Generator.return()/consumer break also closes the driver's cursor. Report
       // only delivered rows, not prefetched rows, and never stringify an error.
-      if (outcome === 'failure') {
-        try { this.recordSQL('select', sql, values, startedAt, delivered, undefined,
-          this.queryLogIntent(query), outcome, inherited, correlation); } catch { /* preserve driver failure */ }
-      } else {
+      const recordCompletion = () => {
+        if (outcome === 'failure') {
+          try { this.recordSQL('select', sql, values, startedAt, delivered, undefined,
+            this.queryLogIntent(query), outcome, inherited, correlation); } catch { /* preserve driver failure */ }
+          return;
+        }
         this.recordSQL('select', sql, values, startedAt, delivered, undefined,
           this.queryLogIntent(query), outcome, inherited, correlation);
         providerScope.success({ attributes: { 'teaql.result.cardinality': delivered } });
         queryScope.success({ attributes: { 'teaql.result.cardinality': delivered } });
-      }
+      };
+      recordCompletion();
       }
     }
   }
@@ -2456,21 +2487,24 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
       childQuery[this.internalQueryToken] = true;
       const children: any[] = [];
       const assembly: RelationAssembly = { field: relation.foreignKey, keys: new WeakMap() };
-      if (useProbes) {
-        for (const parentId of parentIds) {
-          const probeQuery = {
-            ...childQuery,
-            _filters: [...childQuery._filters, { [relation.foreignKey]: { $eq: parentId } }],
-            __teaqlPartitionBy: undefined,
-          };
-          children.push(...await this.executeDerivedQuery<any>(
-            new QueryRequest(query).derive(probeQuery, load.name, load.operation).query, inherited, intent, assembly));
+      const loadChildren = async () => {
+        if (useProbes) {
+          for (const parentId of parentIds) {
+            const probeQuery = {
+              ...childQuery,
+              _filters: [...childQuery._filters, { [relation.foreignKey]: { $eq: parentId } }],
+              __teaqlPartitionBy: undefined,
+            };
+            children.push(...await this.executeDerivedQuery<any>(
+              new QueryRequest(query).derive(probeQuery, load.name, load.operation).query, inherited, intent, assembly));
+          }
+          return;
         }
-      } else {
         childQuery._filters.push({ [relation.foreignKey]: { $in: parentIds } });
         children.push(...await this.executeDerivedQuery<any>(
           new QueryRequest(query).derive(childQuery, load.name, load.operation).query, inherited, intent, assembly));
-      }
+      };
+      await loadChildren();
       for (const child of children) delete child.__teaql_partition_rank;
       const buckets = new Map<any, any[]>();
       for (const child of children) {
@@ -2501,13 +2535,13 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
           const derived = new QueryRequest(query).derive(facetQuery, load.name, load.operation).query;
           parent[load.name] = new SmartList(related, { facets:
             await executeRelationFacets(this, item => item, derived, facetQuery.facets) });
-        } else {
-          // A failed detail selection does not erase the captured FK. Missing
-          // target properties remain absent (NotLoaded), never loaded-null.
-          const key = parentKeys[index];
-          parent[load.name] = relation.many ? related : (related[0] ??
-            (key === null || key === undefined ? null : { [relation.foreignKey]: key }));
+          continue;
         }
+        // A failed detail selection does not erase the captured FK. Missing
+        // target properties remain absent (NotLoaded), never loaded-null.
+        const key = parentKeys[index];
+        parent[load.name] = relation.many ? related : (related[0] ??
+          (key === null || key === undefined ? null : { [relation.foreignKey]: key }));
       }
       relationScope.success({ attributes: { 'teaql.result.cardinality': children.length } });
       } catch (error) {
@@ -2568,13 +2602,15 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
           parent[aggregate.alias] = aggregate.singleResult
             ? this.emptyAggregateValue(aggregate.query)
             : {};
-        } else if (aggregate.singleResult) {
-          parent[aggregate.alias] = row[childQuery.aggregateItems[0].alias] ?? null;
-        } else {
-          parent[aggregate.alias] = Object.fromEntries(
-            Object.entries(row).filter(([key]) => key !== relation.foreignKey),
-          );
+          continue;
         }
+        if (aggregate.singleResult) {
+          parent[aggregate.alias] = row[childQuery.aggregateItems[0].alias] ?? null;
+          continue;
+        }
+        parent[aggregate.alias] = Object.fromEntries(
+          Object.entries(row).filter(([key]) => key !== relation.foreignKey),
+        );
       }
     }
   }

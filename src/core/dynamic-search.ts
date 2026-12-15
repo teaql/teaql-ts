@@ -167,10 +167,15 @@ export function normalizeDynamicSearch(
     if (type === undefined) { missing(path, 'FILTER'); continue; }
     if (type === 'unsupported') throw new Error('Known search field has no supported scalar binding');
     if (operator === '$contains' && type !== 'string') throw new Error('String operator requires a string field');
-    if (Array.isArray(value)) {
-      if (operator !== '$in' && operator !== '$notIn') throw new Error('Unexpected search value list');
-      value.forEach(item => scalar(item, type));
-    } else scalar(value, type);
+    const validateFilter = () => {
+      if (Array.isArray(value)) {
+        if (operator !== '$in' && operator !== '$notIn') throw new Error('Unexpected search value list');
+        value.forEach(item => scalar(item, type));
+        return;
+      }
+      scalar(value, type);
+    };
+    validateFilter();
     search.filter![path] = { [operator as string]: Array.isArray(value) ? [...value] : value };
   }
   for (const order of orders) {

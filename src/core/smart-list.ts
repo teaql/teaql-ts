@@ -27,7 +27,7 @@ export class SmartList<T> extends Array<T> {
   ) {
     super();
     if (typeof data === 'number') this.length = data;
-    else for (const item of data) super.push(item);
+    if (typeof data !== 'number') for (const item of data) super.push(item);
     Object.setPrototypeOf(this, SmartList.prototype);
     if (options.totalCount !== undefined) validateCount(options.totalCount);
     this.totalCount = options.totalCount;
@@ -99,8 +99,11 @@ export class SmartList<T> extends Array<T> {
     this.forEach((item, index) => positions.set(key(item), index));
     for (const item of incoming) {
       const itemKey = key(item), position = positions.get(itemKey);
-      if (position !== undefined) this[position] = item;
-      else { positions.set(itemKey, this.length); this.push(item); }
+      if (position !== undefined) {
+        this[position] = item;
+        continue;
+      }
+      positions.set(itemKey, this.length); this.push(item);
     }
   }
 

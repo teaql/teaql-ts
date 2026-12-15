@@ -45,9 +45,9 @@ class BrowserSQLiteTransport {
       error.name = message.error.name;
       if (message.error.code) (error as Error & { code?: string }).code = message.error.code;
       pending.reject(error);
-    } else {
-      pending.resolve(message.result);
+      return;
     }
+    pending.resolve(message.result);
   };
 
   private readonly onError = (event: ErrorEvent): void => {

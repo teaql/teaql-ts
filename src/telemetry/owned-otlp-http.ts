@@ -32,20 +32,34 @@ export function validateAcknowledgementBytes(bytes: Uint8Array, partial = false)
     const field = Number(tag >> 3n), wire = Number(tag & 7n);
     if ((!partial && field === 1 && wire !== 2) || (partial && field === 1 && wire !== 0)
       || (partial && field === 2 && wire !== 2)) throw new Error('Invalid telemetry acknowledgement');
-    if (wire === 0) varint();
-    else if (wire === 1) position += 8;
-    else if (wire === 5) position += 4;
-    else if (wire === 2) {
-      const length = varint();
-      if (length > BigInt(bytes.length - position)) throw new Error('Invalid telemetry acknowledgement');
-      const value = bytes.subarray(position, position + Number(length));
-      if (!partial && field === 1) validateAcknowledgementBytes(value, true);
-      if (partial && field === 2) {
-        try { new TextDecoder('utf-8', {fatal: true}).decode(value); }
-        catch { throw new Error('Invalid telemetry acknowledgement'); }
+    const readField = () => {
+      if (wire === 0) {
+        varint();
+        return;
       }
-      position += Number(length);
-    } else throw new Error('Invalid telemetry acknowledgement'); // no groups in OTLP proto3
+      if (wire === 1) {
+        position += 8;
+        return;
+      }
+      if (wire === 5) {
+        position += 4;
+        return;
+      }
+      if (wire === 2) {
+        const length = varint();
+        if (length > BigInt(bytes.length - position)) throw new Error('Invalid telemetry acknowledgement');
+        const value = bytes.subarray(position, position + Number(length));
+        if (!partial && field === 1) validateAcknowledgementBytes(value, true);
+        if (partial && field === 2) {
+          try { new TextDecoder('utf-8', {fatal: true}).decode(value); }
+          catch { throw new Error('Invalid telemetry acknowledgement'); }
+        }
+        position += Number(length);
+        return;
+      }
+      throw new Error('Invalid telemetry acknowledgement');
+    };
+    readField(); // no groups in OTLP proto3
     if (position > bytes.length) throw new Error('Invalid telemetry acknowledgement');
   }
 }
@@ -95,8 +109,11 @@ export class OwnedOTLPHTTP {
           const chunks: Buffer[] = []; let length = 0;
           response.on('data', (chunk: Buffer) => {
             length += chunk.length;
-            if (length > responseLimit) { finish({invalid: true}); response.destroy(); }
-            else chunks.push(chunk);
+            if (length > responseLimit) {
+              finish({invalid: true}); response.destroy();
+              return;
+            }
+            chunks.push(chunk);
           });
           response.once('end', () => finish({bytes: Buffer.concat(chunks, length)}));
           response.once('error', () => finish({}));
@@ -137,15 +154,21 @@ export function ownedExporter<T, R extends Acknowledgement>(transport: OwnedOTLP
           const payload = serializer.serializeRequest(data);
           if (!payload) throw new Error('Telemetry serialization failed');
           const result = await transport.send(endpoint + '/v1/' + signal, payload);
-          if (result.invalid) observe(signal, 'invalid_response', 0);
-          else if (result.bytes) {
-            try {
-              validateAcknowledgementBytes(result.bytes);
-              const acknowledgement = acknowledgementResult(signal, serializer.deserializeResponse(result.bytes), submitted(data));
-              if (acknowledgement.kind) observe(signal, acknowledgement.kind, acknowledgement.rejected);
-              failed = false;
-            } catch { observe(signal, 'invalid_response', 0); }
-          }
+          const recordAcknowledgement = () => {
+            if (result.invalid) {
+              observe(signal, 'invalid_response', 0);
+              return;
+            }
+            if (result.bytes) {
+              try {
+                validateAcknowledgementBytes(result.bytes);
+                const acknowledgement = acknowledgementResult(signal, serializer.deserializeResponse(result.bytes), submitted(data));
+                if (acknowledgement.kind) observe(signal, acknowledgement.kind, acknowledgement.rejected);
+                failed = false;
+              } catch { observe(signal, 'invalid_response', 0); }
+            }
+          };
+          recordAcknowledgement();
         } catch { /* raw serializer, HTTP and decoder errors never enter SDK diagnostics */ }
         done(failed ? {code: 1, error: new Error('TeaQL telemetry export failed')} : {code: 0});
       };

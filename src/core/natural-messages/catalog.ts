@@ -111,9 +111,18 @@ export class CheckerMessageCatalog {
         for(const [shape,source] of Object.entries(object(shapes))){
           if(!['one','two','deep'].includes(shape))return invalid();
           let allowed=['field','system','input','input_len','unit'];const required=['field'];
-          if(['checker.required','checker.invalid'].includes(rule))allowed=['field'];
-          else if(['checker.min','checker.max'].includes(rule)){allowed=['field','system','input'];required.push('system');}
-          else if(['checker.minLength','checker.maxLength'].includes(rule)){allowed=['field','system','input_len','unit'];required.push('system','input_len','unit');}
+          const configureArguments = () => {
+            if (['checker.required','checker.invalid'].includes(rule)) {
+              allowed=['field'];
+              return;
+            }
+            if (['checker.min','checker.max'].includes(rule)) {
+              allowed=['field','system','input'];required.push('system');
+              return;
+            }
+            if(['checker.minLength','checker.maxLength'].includes(rule)){allowed=['field','system','input_len','unit'];required.push('system','input_len','unit');}
+          };
+          configureArguments();
           if(shape!=='one'){const owner=shape==='two'?'object':'objectPath';allowed.push(owner);required.push(owner);}
           templates[shape as MessageShape]=compile(source,allowed,required);
         }

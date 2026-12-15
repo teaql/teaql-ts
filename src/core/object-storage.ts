@@ -14,7 +14,7 @@ export class ObjectKey {
   constructor(value: string) {
     if (typeof value !== 'string' || !value || new TextEncoder().encode(value).length > 1024 || /[\x00-\x1f\x7f-\x9f]/.test(value)) invalid();
     // Reject isolated UTF-16 surrogates; TextEncoder would otherwise replace them.
-    for (let i=0;i<value.length;i++) { const c=value.charCodeAt(i); if(c>=0xd800&&c<=0xdbff){const n=value.charCodeAt(++i);if(!(n>=0xdc00&&n<=0xdfff))invalid();} else if(c>=0xdc00&&c<=0xdfff)invalid(); }
+    for (let i=0;i<value.length;i++) { const c=value.charCodeAt(i); if(c>=0xd800&&c<=0xdbff){const n=value.charCodeAt(++i);if(!(n>=0xdc00&&n<=0xdfff))invalid();} if(c>=0xdc00&&c<=0xdfff)invalid(); }
     this.#value = value;
   }
   get value(): string { return this.#value; }
@@ -84,9 +84,22 @@ class Receipt {
   constructor(private invocation:StorageInvocation,private operation:string){this.scope=startRuntimeOperation(invocation.context.getResource<RuntimeTelemetry>('runtimeTelemetry'),{family:'object_storage',name:operation});}
   finish(outcome:string):void{
     if(this.#ended)return;this.#ended=true;
-    if(outcome==='success')this.scope.success();else this.scope.failure(new StorageError(outcome==='cancelled'?'Io':outcome as StorageErrorCode));
+    const finishScope = () => {
+      if (outcome==='success') {
+        this.scope.success();
+        return;
+      }
+      this.scope.failure(new StorageError(outcome==='cancelled'?'Io':outcome as StorageErrorCode));
+    };
+    finishScope();
     const event=Object.freeze({operation:this.operation,comment:safe(this.invocation.comment),traceId:safe(this.invocation.context.getResource('traceId')),outcome,elapsedMs:performance.now()-this.#started});
-    try{const observer=this.invocation.context.getResource<ObjectStorageObserver>('objectStorageObserver');if(observer)observer(event);else console.info(`ObjectStorage operation=${event.operation} comment=${event.comment} trace=${event.traceId} outcome=${event.outcome} elapsedMs=${event.elapsedMs.toFixed(3)}`);}catch{/* fail open */}
+    try{const observer=this.invocation.context.getResource<ObjectStorageObserver>('objectStorageObserver');
+      if (observer) {
+        observer(event);
+        return;
+      }
+      console.info(`ObjectStorage operation=${event.operation} comment=${event.comment} trace=${event.traceId} outcome=${event.outcome} elapsedMs=${event.elapsedMs.toFixed(3)}`);
+    }catch{/* fail open */}
   }
 }
 export class ObjectContent {

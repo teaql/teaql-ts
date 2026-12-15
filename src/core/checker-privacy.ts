@@ -51,7 +51,7 @@ function project(r: CheckResult, declaring: string | undefined, policy: CheckerP
   let input = r.inputValue;
   if (!alreadySafe && input !== null && input !== undefined) {
     if (classification === 'credential') input = '[REDACTED]';
-    else if (classification === 'masked') input = frozenMask(input);
+    if (classification === 'masked') input = frozenMask(input);
   }
   const system = expectedValue(r, classification), changed = !Object.is(input, r.inputValue) || !Object.is(system, r.systemValue);
   if (Object.prototype.hasOwnProperty.call(r, 'inputValue')) value.inputValue = input;

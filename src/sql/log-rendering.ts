@@ -45,20 +45,29 @@ export function renderSQL(
     }
     if (state === 'single') {
       result += char;
-      if (char === "'" && next === "'") result += parameterizedSQL[++index];
-      else if (char === "'") state = 'sql';
+      if (char === "'" && next === "'") {
+        result += parameterizedSQL[++index];
+        continue;
+      }
+      if (char === "'") state = 'sql';
       continue;
     }
     if (state === 'double') {
       result += char;
-      if (char === '"' && next === '"') result += parameterizedSQL[++index];
-      else if (char === '"') state = 'sql';
+      if (char === '"' && next === '"') {
+        result += parameterizedSQL[++index];
+        continue;
+      }
+      if (char === '"') state = 'sql';
       continue;
     }
     if (state === 'backtick') {
       result += char;
-      if (char === '`' && next === '`') result += parameterizedSQL[++index];
-      else if (char === '`') state = 'sql';
+      if (char === '`' && next === '`') {
+        result += parameterizedSQL[++index];
+        continue;
+      }
+      if (char === '`') state = 'sql';
       continue;
     }
     if (state === 'line-comment') {
@@ -72,8 +81,11 @@ export function renderSQL(
       continue;
     }
     if (char === '?') {
-      if (parameterLiteral || positionalIndex < parameters.length) result += literal(positionalIndex++);
-      else result += char;
+      if (parameterLiteral || positionalIndex < parameters.length) {
+        result += literal(positionalIndex++);
+        continue;
+      }
+      result += char;
       continue;
     }
     if (char === '$' && /[0-9]/.test(parameterizedSQL[index + 1] ?? '')) {

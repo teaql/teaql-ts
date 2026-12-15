@@ -89,8 +89,11 @@ export class LoadedScalarSnapshot {
 
   /** @internal Rollback restores provenance together with authoritative entity state. */
   static restoreFor(entity: object, snapshot: LoadedScalarSnapshot | undefined): void {
-    if (snapshot) loadedSnapshots.set(entity, snapshot);
-    else loadedSnapshots.delete(entity);
+    if (snapshot) {
+      loadedSnapshots.set(entity, snapshot);
+      return;
+    }
+    loadedSnapshots.delete(entity);
   }
 
   /** @internal Called only after model-field admission, before completeness and Fix. */

@@ -98,7 +98,9 @@ async function executeFacetAggregatesFallback(
         if (raw !== undefined && raw !== null) {
           values[aggregate.alias] = Number(values[aggregate.alias] ?? 0) + 1;
         }
-      } else if (fn === 'sum' || fn === 'avg') {
+        continue;
+      }
+      if (fn === 'sum' || fn === 'avg') {
         if (raw !== undefined && raw !== null) {
           const numeric = Number(raw);
           if (!Number.isFinite(numeric)) {
@@ -107,7 +109,9 @@ async function executeFacetAggregatesFallback(
           values[aggregate.alias] = Number(values[aggregate.alias] ?? 0) + numeric;
           if (fn === 'avg') counts[aggregate.alias] = (counts[aggregate.alias] ?? 0) + 1;
         }
-      } else if (fn === 'min' || fn === 'max') {
+        continue;
+      }
+      if (fn === 'min' || fn === 'max') {
         if (raw !== undefined && raw !== null) {
           const current = values[aggregate.alias];
           const comparison = current === undefined || current === null
@@ -119,9 +123,9 @@ async function executeFacetAggregatesFallback(
             values[aggregate.alias] = raw;
           }
         }
-      } else {
-        throw new Error(`Unsupported facet aggregate: ${aggregate.function}`);
+        continue;
       }
+      throw new Error(`Unsupported facet aggregate: ${aggregate.function}`);
     }
     result.set(key, values);
     averageCounts.set(key, counts);
@@ -168,32 +172,34 @@ export async function executeRelationFacets(
     const executedAggregates = requestedAggregates.length
       ? requestedAggregates
       : [{ function: 'Count', field: 'id', alias: '__teaql_facet_membership_count' }];
-    let aggregateValues: Map<string, SmartListRecord>;
-    if (service.executeFacetAggregates) {
-      aggregateValues = await service.executeFacetAggregates(
-        operation.deriveHelper(
-          prepareQuery(outerQuery.clone()), `aggregate ${facet.relationName}`,
-        ).query,
-        facet.relationName,
-        executedAggregates,
-      );
-    } else if (service.executeFacetMembership
-      && executedAggregates.every(item => item.function.toLowerCase() === 'count')) {
-      const counts = await service.executeFacetMembership(
-        operation.deriveHelper(
-          prepareQuery(outerQuery.clone()), `aggregate ${facet.relationName}`,
-        ).query,
-        facet.relationName,
-      );
-      aggregateValues = new Map([...counts].map(([key, count]) => [
-        key,
-        Object.fromEntries(executedAggregates.map(item => [item.alias, count])),
-      ]));
-    } else {
-      aggregateValues = await executeFacetAggregatesFallback(
+    const loadAggregates = async (): Promise<Map<string, SmartListRecord>> => {
+      if (service.executeFacetAggregates) {
+        return service.executeFacetAggregates(
+          operation.deriveHelper(
+            prepareQuery(outerQuery.clone()), `aggregate ${facet.relationName}`,
+          ).query,
+          facet.relationName,
+          executedAggregates,
+        );
+      }
+      if (service.executeFacetMembership
+            && executedAggregates.every(item => item.function.toLowerCase() === 'count')) {
+        const counts = await service.executeFacetMembership(
+          operation.deriveHelper(
+            prepareQuery(outerQuery.clone()), `aggregate ${facet.relationName}`,
+          ).query,
+          facet.relationName,
+        );
+        return new Map([...counts].map(([key, count]) => [
+          key,
+          Object.fromEntries(executedAggregates.map(item => [item.alias, count])),
+        ]));
+      }
+      return executeFacetAggregatesFallback(
         service, prepareQuery, operation, outerQuery, facet.relationName, executedAggregates,
       );
-    }
+    };
+    const aggregateValues = await loadAggregates();
     nestedQuery.aggregateItems = [];
     nestedQuery.groupByItems = [];
     nestedQuery.groupByAliases = undefined;

@@ -60,22 +60,22 @@ export function canonicalSQLTracePath(source: readonly TraceNode[], backend: str
     return undefined;
   };
   const canonical = ['operation', 'provider', 'sql'].every(kind => source.some(node => node.kind === kind));
-  let path: readonly TraceNode[];
-  if (canonical) path = source.filter(node => !intentKinds.has(node.kind));
-  else {
+  const buildPath = (): readonly TraceNode[] => {
+    if (canonical) return source.filter(node => !intentKinds.has(node.kind));
     const root = source.find(node => nonBlank(node.name))?.name ?? 'unknown';
     let entity = root;
     if (operation !== 'select') {
       for (const node of source) if (node.kind === 'entity' && nonBlank(node.name)) entity = node.name;
     }
-    path = [
+    return [
       { kind: 'operation', name: root, detail: operation === 'select' ? 'query' : 'mutation' },
       { kind: operation === 'select' ? 'request' : 'entity', name: operation === 'select' ? root : entity, detail: '' },
       ...source.filter(node => node.kind === 'relation'),
       { kind: 'provider', name: nonBlank(backend) ? backend : 'unknown', detail: '' },
       { kind: 'sql', name: operation, detail: '' },
     ];
-  }
+  };
+  const path = buildPath();
   return Object.freeze({ tracePath: cloneTraceNodes(path), comment: last('comment'),
     purpose: last('purpose'), auditReason: last('auditReason') });
 }

@@ -151,7 +151,11 @@ export function createStandardNodePipeline(serviceName: string, endpoint: string
       let finished = false;
       const finish = (work: () => void) => {
         if (finished) return; finished = true;
-        if (closed) {spanHealth.rejectLate(); logHealth.rejectLate();} else work();
+        if (closed) {
+          spanHealth.rejectLate(); logHealth.rejectLate();
+          return;
+        }
+        work();
       };
       return {correlation: () => closed ? undefined : delegate?.correlation?.(),
         run: work => !closed && delegate?.run ? delegate.run(work) : work(),

@@ -40,10 +40,23 @@ export class ContextFix {
     try {
       const result=work();
       if(mutation.action==='Update'&&!hasBusinessChange()) for(const old of before) {
-        if(old.present) mutation.payload[old.field]=snapshotQuery(old.value); else delete mutation.payload[old.field];
+        if (old.present) {
+          mutation.payload[old.field]=snapshotQuery(old.value);
+          continue;
+        }
+        delete mutation.payload[old.field];
       }
       return result;
-    } finally {if (previous) frames.set(mutation,previous); else frames.delete(mutation);}
+    } finally {
+      const restoreScope = () => {
+        if (previous) {
+          frames.set(mutation,previous);
+          return;
+        }
+        frames.delete(mutation);
+      };
+      restoreScope();
+    }
   }
 
   static apply(context: UserContext, mutation: any, field: string, functionName: string, args: readonly string[] = []): void {
@@ -57,14 +70,18 @@ export class ContextFix {
     if (!column || !declared || declared !== functionName) throw invalid();
     try {
       const resolver = context.getResource<ContextFixResolver>('contextFixResolver');
-      let value: unknown;
-      if (resolver) value = resolver(context,Object.freeze({entity:String(mutation.entity),field,function:functionName,
-        arguments:Object.freeze([...args]),action:mutation.action,now:new Date(frame.now.getTime())}));
-      else if (functionName === 'now') value = new Date(frame.now.getTime());
-      else if (functionName === 'uniStr') {
-        const bytes = new Uint8Array(16); globalThis.crypto.getRandomValues(bytes);
-        value = (args[0] ?? '') + Array.from(bytes,byte => byte.toString(16).padStart(2,'0')).join('');
-      } else throw invalid();
+      const resolveValue = (): unknown => {
+        if (resolver) return resolver(context, Object.freeze({
+          entity: String(mutation.entity), field, function: functionName,
+          arguments: Object.freeze([...args]), action: mutation.action, now: new Date(frame.now.getTime()),
+        }));
+        if (functionName === 'now') return new Date(frame.now.getTime());
+        if (functionName !== 'uniStr') throw invalid();
+        const bytes = new Uint8Array(16);
+        globalThis.crypto.getRandomValues(bytes);
+        return (args[0] ?? '') + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+      };
+      const value = resolveValue();
       if (value instanceof Promise) {
         // A misconfigured async SPI must not produce an unhandled rejection
         // that logs its raw provider error after the located Check has failed.

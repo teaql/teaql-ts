@@ -52,7 +52,9 @@ export class EntityCreation {
       const reservation = reservations.get(value);
       if (!reservation || reservation.entity !== key.entity || reservation.id !== id
         || snapshot?.origin !== 'creationBaseline' || !root.isNew(key)) throw new EntityCreationError();
-    } else if ((!hydrated.has(value) && !reservations.has(value))
+      return;
+    }
+    if ((!hydrated.has(value) && !reservations.has(value))
       || snapshot?.origin !== 'hydrated' || snapshot.persistedVersion === undefined) {
       throw new EntityCreationError();
     }
@@ -68,5 +70,14 @@ export async function runGeneratedBootstrap(context: UserContext, bootstrap: Run
   }
   bootstrapScopes.set(context, allowed);
   try {await work();}
-  finally {if (previous) bootstrapScopes.set(context, previous); else bootstrapScopes.delete(context);}
+  finally {
+    const restoreScope = () => {
+      if (previous) {
+        bootstrapScopes.set(context, previous);
+        return;
+      }
+      bootstrapScopes.delete(context);
+    };
+    restoreScope();
+  }
 }
