@@ -163,6 +163,16 @@ test('ambiguous aliases, invalid measures and mismatched entities fail before an
   expect(evidence.snapshot()).toHaveLength(0);
 });
 
+test('a named exact count sees all matching parents without executing their statistics', async () => {
+  const q = stores().limit(1).offset(1).aggregate('Count', 'id', 'total')
+    .statsFrom('sales', 'byStatus', totals().groupBy('status')).withStatsFromPageSummary();
+  await expect(client.executeCount(q, 'total')).resolves.toBe(3);
+  expect(evidence.snapshot()).toHaveLength(1);
+  // List requests remove the count after executeCount. Direct aggregate execution has no parents.
+  await expect(client.executeQuery(q)).rejects.toThrow(/requires parent entities/);
+  expect(evidence.snapshot()).toHaveLength(1);
+});
+
 test('page summaries group the source rows across the current store page independently of per-store limits', async () => {
   const q = stores().statsFrom('sales', 'buyer', paid().groupBy('buyer').order(OrderBy.desc('buyer')).limit(1))
     .statsFrom('sales', 'total', paid())

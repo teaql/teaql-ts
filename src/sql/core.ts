@@ -1794,7 +1794,9 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
       if (!relation?.many || relation.targetEntity !== item.query.entity) {
         throw new Error('statsFrom requires a matching reverse collection');
       }
-      if (groupProperties.length || aggregates.length) {
+      // A counted list retains its original count and projections for diagnostic
+      // bindings. Only the physical page query must return parent entities.
+      if (recordTrace && (groupProperties.length || aggregates.length)) {
         throw new Error('statsFrom requires parent entities');
       }
       const name = item.alias;

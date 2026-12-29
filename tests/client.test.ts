@@ -110,6 +110,16 @@ describe('TeaQLClient Backend/Node.js Tests', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  it('rejects unsupported statsFrom projections before sending a partial TFP v1 request', async () => {
+    const client = new TeaQLClient({ baseUrl: 'http://localhost:8080/api' });
+    const query = federalQuery('Store').statsFrom('sales', 'byStatus',
+      new SelectQuery('Sale').groupBy('status').aggregate('Count', 'id', 'orders'));
+    await expect(client.executeQuery(query)).rejects.toThrow(/TFP_INVALID_REQUEST: statsFrom/);
+    await expect(client.executeQuery(query.withStatsFromPageSummary()))
+      .rejects.toThrow(/TFP_INVALID_REQUEST: statsFrom/);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it('rejects a cyclic query value without recursing indefinitely', async () => {
     const value: Record<string, unknown> = {};
     value.self = value;
