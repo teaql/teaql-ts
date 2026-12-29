@@ -99,6 +99,10 @@ regression cases, separate from the generated Q/E/save acceptance above.
 
 ### Independent statistics for reverse collections
 
+Use the SQL provider in `@teaql/teaql` 0.8.0 or later and regenerate the
+domain library to use the typed methods. The remote TFP v1 client rejects
+these requests before sending them because the wire format has no projection fields.
+
 Generated `statsFrom…As(alias, childRequest)` methods register an independent
 snapshot of each child request. Give each dimension its own filters, named
 measures and grouping fields. Execute the parent once. For one page of stores
