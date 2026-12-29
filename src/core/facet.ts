@@ -165,6 +165,10 @@ export async function executeRelationFacets(
       field: String(item.field),
       alias: String(item.alias),
     }));
+    if (nestedQuery.relationAggregates.some(item => item.statsFrom &&
+      requestedAggregates.some(measure => measure.alias === item.alias))) {
+      throw new Error('Conflicting statsFrom and facet measure aliases');
+    }
     const executedAggregates = requestedAggregates.length
       ? requestedAggregates
       : [{ function: 'Count', field: 'id', alias: '__teaql_facet_membership_count' }];
@@ -199,7 +203,7 @@ export async function executeRelationFacets(
     nestedQuery.groupByAliases = undefined;
     for (const aggregate of nestedQuery.relationAggregates) {
       if (aggregate.query.entity !== outerQuery.entity) continue;
-      // Reverse facet sums share the complete source membership, not the
+      // Reverse sums and statsFrom share the complete source membership, not the
       // returned page or all source rows pointing at the same facet value.
       const membership = outerQuery.clone();
       membership.selectItems = ['id'];

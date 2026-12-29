@@ -80,6 +80,9 @@ function serializeQuery(query: SelectQuery, nestedFacet = false,
   }
   rejectUnsafeWireScalars(query);
   rejectRemoteHardLimit(JSON.parse(JSON.stringify(query)));
+  if (query.statsFromPageSummary || query.relationAggregates.some(item => item.statsFrom)) {
+    throw new Error('TFP_INVALID_REQUEST: statsFrom requires a SQL provider and cannot be serialized by TFP v1');
+  }
   if (query.relations.length || query.joins.length) {
     throw new Error('TFP_INVALID_REQUEST: relations and joins are not part of canonical TFP v1');
   }

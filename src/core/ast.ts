@@ -71,6 +71,32 @@ export interface RelationAggregate {
   query: SelectQuery;
   singleResult: boolean;
   operation?: QueryOperation;
+  /** Keep the historical relationAggregate object/scalar contract separate. */
+  statsFrom?: true;
+}
+
+/** @internal Check again on execution because the AST remains mutable. */
+export function validateStatsFrom({ alias, query, singleResult }: RelationAggregate): void {
+  function checkName(name: string): void {
+    if (typeof name !== 'string' || !name.trim() || name in Object.prototype ||
+      name === 'prototype' || name === 'then' || name.startsWith('__teaql_')) {
+      throw new Error('Invalid statsFrom alias');
+    }
+  }
+  checkName(alias);
+  if (!query.aggregateItems.length) throw new Error('statsFrom requires at least one measure');
+  if (typeof singleResult !== 'boolean' ||
+    (singleResult && (query.groupByItems.length || query.aggregateItems.length !== 1))) {
+    throw new Error('Scalar statsFrom requires one measure without grouping');
+  }
+  if (query.relations.length || query.relationAggregates.length || query.facets.length) {
+    throw new Error('statsFrom cannot load entities, related aggregates or facets in a group');
+  }
+  for (const name of Object.values(query.groupByAliases ?? {})) checkName(name);
+  for (const measure of query.aggregateItems) checkName(measure.alias);
+  if (query.orderItems.some(order => !query.groupByItems.includes(order.field))) {
+    throw new Error('statsFrom can only order by grouping fields');
+  }
 }
 
 export class SelectQuery {
@@ -282,7 +308,40 @@ export class SelectQuery {
     singleResult = true,
     operation?: QueryOperation,
   ): this {
+    if (this.relationAggregates.some(item => item.statsFrom && item.alias === alias)) {
+      throw new Error('Duplicate statsFrom alias');
+    }
     this.relationAggregates.push({ relationName, alias, query, singleResult, operation });
+    return this;
+  }
+
+  /** Request the same measures across the returned parent page, independently of each parent's buckets. */
+  statsFromPageSummary?: true;
+  withStatsFromPageSummary(): this {
+    if (!this.relationAggregates.some(item => item.statsFrom)) {
+      throw new Error('Declare statsFrom projections before requesting a page summary');
+    }
+    this.statsFromPageSummary = true;
+    return this;
+  }
+
+  /** Each reverse aggregate owns its filters, grouping, measures and per-parent page. */
+  statsFrom(
+    relationName: string,
+    alias: string,
+    query: SelectQuery,
+    singleResult = false,
+    operation?: QueryOperation,
+  ): this {
+    if (this.relationAggregates.some(item => item.alias === alias)) {
+      throw new Error('Duplicate statsFrom alias');
+    }
+    const projection: RelationAggregate = {
+      relationName, alias, query: query.clone(), singleResult, operation, statsFrom: true,
+    };
+    if (!projection.query.aggregateItems.length) projection.query.aggregate('Count', 'id', alias);
+    validateStatsFrom(projection);
+    this.relationAggregates.push(projection);
     return this;
   }
 
