@@ -97,6 +97,31 @@ gate runs a small real-SQLite fixture with text keys, empty parents, nested
 graphs, filtered references and diagnostic logging on/off. These are native
 regression cases, separate from the generated Q/E/save acceptance above.
 
+### Independent statistics for reverse collections
+
+Generated `statsFrom…As(alias, childRequest)` methods register an independent
+snapshot of each child request. Give each dimension its own filters, named
+measures and grouping fields. Execute the parent once. For one page of stores
+and four order dimensions, the SQL provider reads the stores once and runs
+four grouped statements across those stores. Streams do the same per chunk.
+Child order, offset and limit apply within each store. Each matching store
+receives an array of row maps under the requested alias. A store without any
+matching groups keeps its place in the page and has no such property.
+
+Call `withStatsFromPageSummary()` after declaring the projections to request
+`page.summary[alias]` as well. For multiple parents, SQL groups the same
+source rows across the IDs in the returned page. Each child limit applies
+independently to the page result. A single parent can reuse its own result.
+This option requires list execution. Without it, no page query is added.
+
+Use distinct aliases that do not overlap fields, relations or entity methods.
+Group aliases and named measures become keys on each result row. If a child
+specifies no measure, the provider counts IDs under the projection alias.
+Use `singleResult=true` only for one ungrouped measure. An empty scalar count
+is zero, while an empty scalar sum is null. See
+[the SQLite tests](tests/sql-stats-from.test.ts) for paging, snapshot isolation
+and the effect of a facet's complete source membership.
+
 Prepared same-type batches, complete entry-point/deep privacy coverage,
 file-backed/Expo graph acceptance and immutable internal Registry replay remain
 open. Verify local source with `npm test -- --runInBand` and

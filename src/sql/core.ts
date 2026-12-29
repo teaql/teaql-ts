@@ -19,7 +19,7 @@ import { internalId } from '../core/internal-id';
 import { mergeRuntimeBootstrap } from '../core/runtime-module';
 import type { BootstrapEntity, RuntimeBootstrap } from '../core/runtime-module';
 import { contextSchemaCapability } from '../core/schema-capability';
-import { OrderBy, SelectQuery } from '../core/ast';
+import { OrderBy, RelationAggregate, SelectQuery, validateStatsFrom } from '../core/ast';
 import { GraphCommittedError, GraphMutationSession, MutationIntent, MutationRequest, QueryIntent, QueryRequest } from '../core/request-intent';
 import type { QueryOperation } from '../core/request-intent';
 import { canonicalSQLTracePath, cloneTraceNodes, queryTraceSource, TraceNode } from '../core/trace-chain';
@@ -1787,6 +1787,22 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
     const values: any[] = [];
     const groupProperties = [...new Set(this.groupBy(query))];
     const aggregates = this.aggregates(query);
+    for (const item of query.relationAggregates ?? []) {
+      if (!item.statsFrom) continue;
+      validateStatsFrom(item);
+      const relation = schema.relations?.[item.relationName];
+      if (!relation?.many || relation.targetEntity !== item.query.entity) {
+        throw new Error('statsFrom requires a matching reverse collection');
+      }
+      if (groupProperties.length || aggregates.length) {
+        throw new Error('statsFrom requires parent entities');
+      }
+      const name = item.alias;
+      if (name in schema.columns || name in (schema.relations ?? {}) ||
+        query.relationAggregates.some((other: RelationAggregate) => other !== item && other.alias === name)) {
+        throw new Error('Conflicting statsFrom alias');
+      }
+    }
     const aliases = query.groupByAliases;
     if (aliases !== undefined) {
       if (aliases === null || typeof aliases !== 'object' || Array.isArray(aliases)) throw new Error('Invalid group aliases');
@@ -2037,9 +2053,10 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
     inherited = await this.queryTreeBindings(query, sql, values, inherited);
     const result = await this.executeLoggedSQL('select', sql, values, this.queryLogIntent(query),
       () => (this.contextTransaction ?? this.driver).query(sql, values), inherited);
-    const rows = result.rows.map(row =>
+    const decoded = result.rows.map(row =>
       this.decodeRow(query.entity, row, aggregateNames, groupAliases),
     );
+    const rows = query.statsFromPageSummary ? new SmartList(decoded) : decoded;
     if (idSetPrepared.execution?.pageIds) {
       const positions = new Map<string, number>(
         idSetPrepared.execution.pageIds.map(
@@ -2299,6 +2316,7 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
     if (!Number.isInteger(chunkSize) || chunkSize <= 0) {
       throw new Error('stream chunk size must be a positive integer');
     }
+    if (query.statsFromPageSummary) throw new Error('statsFrom page summaries require list execution');
     if (Array.isArray(query.facets) && query.facets.length > 0) {
       throw new Error('QRY-F01_STREAM_UNSUPPORTED: execute facets with executeForList');
     }
@@ -2529,7 +2547,12 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
       const parentKeys = keys.get(relation.localKey)!;
       const parentIds = parentKeys
         .filter(value => value !== undefined && value !== null);
+      if (aggregate.statsFrom && parentIds.length) {
+        await this.loadStatsFrom(parents, parentKeys, parentIds, relation, aggregate, query, inherited, intent);
+        continue;
+      }
       if (!parentIds.length) {
+        if (aggregate.statsFrom && !aggregate.singleResult) continue;
         for (const parent of parents) {
           parent[aggregate.alias] = aggregate.singleResult
             ? this.emptyAggregateValue(aggregate.query)
@@ -2575,6 +2598,81 @@ export abstract class AbstractSQLTeaQLClient implements TeaQLDataService, Contex
             Object.entries(row).filter(([key]) => key !== relation.foreignKey),
           );
         }
+      }
+    }
+  }
+
+  /** One grouped read for all parents. The partition key belongs to assembly,
+   * unless the child explicitly asked for it as a grouping dimension. */
+  private async loadStatsFrom(
+    parents: any[], parentKeys: readonly unknown[], parentIds: readonly unknown[],
+    relation: RelationSchema, projection: RelationAggregate, parent: SelectQuery,
+    inherited: SQLLogBindingSource | undefined, intent: QueryIntent,
+  ): Promise<void> {
+    const { relationName, alias, singleResult } = projection;
+    const child = projection.query.clone().prepareForList();
+    const fk = relation.foreignKey;
+    const implicit = !child.groupByItems.includes(fk);
+    const membership = { [fk]: { $in: [...new Set(parentIds)] } };
+    child.filterCondition = child.filterCondition
+      ? { $and: [child.filterCondition, membership] } : membership;
+    // A page summary must operate on the original rows: e.g. averages, distinct
+    // counts and limited groups cannot be recovered by folding per-owner results.
+    const summary = parent.statsFromPageSummary && parents instanceof SmartList ? parents.summary : undefined;
+    if (summary && parentIds.length > 1) {
+      const page = child.clone();
+      for (const field of page.groupByItems) {
+        if (!page.orderItems.some(order => order.field === field)) page.order(OrderBy.asc(field));
+      }
+      (page as any)[this.internalQueryToken] = true;
+      const request = new QueryRequest(parent).deriveAggregate(page, relationName, {
+        kind: 'aggregate', method: 'withStatsFromPageSummary', relation: relationName, alias,
+      });
+      const result = await this.executeDerivedQuery<Record<string, unknown>>(request.query, inherited, intent);
+      if (singleResult) {
+        summary[alias] = result.length ? result[0][page.aggregateItems[0].alias] : this.emptyAggregateValue(page);
+      } else if (result.length) {
+        summary[alias] = result;
+      }
+    }
+    if (implicit) child.groupBy(fk, '__teaql_stats_owner');
+    const owner = child.groupByAliases?.[fk] ?? fk;
+    // Window limits are per owner. A global LIMIT would drop later parents,
+    // while a separate query per owner would amplify every dimension.
+    for (const field of child.groupByItems) {
+      if (!child.orderItems.some(order => order.field === field)) child.order(OrderBy.asc(field));
+    }
+    (child as any).__teaqlPartitionBy = fk;
+    (child as any)[this.internalQueryToken] = true;
+    const request = new QueryRequest(parent).deriveAggregate(child, relationName, projection.operation ?? {
+      kind: 'aggregate', relation: relationName, alias,
+    });
+    const rows = await this.executeDerivedQuery<Record<string, unknown>>(request.query, inherited, intent);
+    const buckets = new Map<unknown, Record<string, unknown>[]>();
+    for (const row of rows) {
+      const key = row[owner];
+      if (key == null) throw new Error('Missing statsFrom owner key');
+      if (implicit) delete row[owner];
+      delete row.__teaql_partition_rank;
+      const groups = buckets.get(key) ?? [];
+      groups.push(row);
+      buckets.set(key, groups);
+    }
+    for (const [index, entity] of parents.entries()) {
+      const groups = buckets.get(parentKeys[index]);
+      if (!groups) {
+        if (singleResult) entity[alias] = this.emptyAggregateValue(child);
+        continue;
+      }
+      if (singleResult && groups.length !== 1) throw new Error('Ambiguous scalar statsFrom result');
+      entity[alias] = singleResult ? groups[0][child.aggregateItems[0].alias] : groups;
+    }
+    // A single owner already has exactly the requested page result.
+    if (summary && parentIds.length === 1) {
+      const row = parents[parentKeys.indexOf(parentIds[0])];
+      if (Object.prototype.hasOwnProperty.call(row, alias)) {
+        summary[alias] = singleResult ? row[alias] :
+          row[alias].map((group: Record<string, unknown>) => ({ ...group }));
       }
     }
   }
